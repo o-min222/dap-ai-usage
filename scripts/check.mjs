@@ -12,6 +12,13 @@ for (const requiredFile of ["README.md", "LICENSE", "NOTICE.md", "docs/HOST_INTE
 for (const icon of ["assets/codex.png", "assets/claude.png"]) {
   assert.ok(readFileSync(new URL(icon, root)).length > 1_000, `${icon} must contain a bundled app icon`);
 }
+const appIcon = readFileSync(new URL("assets/icon.png", root));
+const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+assert.ok(appIcon.subarray(0, 8).equals(pngSignature), "app icon must be a PNG");
+assert.equal(appIcon.readUInt32BE(16), 512, "app icon width must be 512px");
+assert.equal(appIcon.readUInt32BE(20), 512, "app icon height must be 512px");
+assert.equal(appIcon[25], 6, "app icon must be RGBA");
+assert.ok(appIcon.length <= 512 * 1024, "app icon must be at most 512 KiB");
 assert.match(html, /\.\.\/assets\/codex\.png/);
 assert.match(html, /\.\.\/assets\/claude\.png/);
 const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)];
@@ -210,6 +217,7 @@ assert.equal(registrations.tray.actionId, "open-ai-usage");
 assert.equal(registrations.tray.showInContextMenu, true);
 assert.match(registrations.tray.submenu[0].label, /불러오는 중/);
 assert.equal(registrations.radial.actionId, "open-ai-usage");
+assert.equal(registrations.radial.icon, "assets/icon.png");
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.ok(trayUpdates.some((patch) => patch.submenu.some((item) => item.itemId === "claude-five-hour" && item.actionId === "open-ai-usage")));
 registrations["open-ai-usage"]();
@@ -281,5 +289,5 @@ assert.equal(legacyTray.actionId, "open-ai-usage");
 legacyDispose();
 
 const manifest = readFileSync(new URL("plugin.yaml", root), "utf8");
-for (const expected of ["id: io.github.o-min222.ai_usage", "version: 0.1.7", 'min_app_version: "1.3.6"', "manifest_version: 2", "entry: dap_ai_usage.plugin:activate", "- window.palette", "- ai.accounts"]) assert.ok(manifest.includes(expected));
+for (const expected of ["id: io.github.o-min222.ai_usage", "version: 0.1.8", 'min_app_version: "1.3.6"', "manifest_version: 2", "entry: dap_ai_usage.plugin:activate", "- window.palette", "- ai.accounts"]) assert.ok(manifest.includes(expected));
 console.log("ok manifest, plugin module, palette script, normalization, activation bridge");

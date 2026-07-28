@@ -474,7 +474,13 @@ export function activate(ctx) {
     ],
   });
   trayRegistration = registration;
-  ctx.radialMenu.addItem({ itemId: "ai-usage", label: "AI 사용량", actionId: "open-ai-usage", priority: 60 });
+  ctx.radialMenu.addItem({
+    itemId: "ai-usage",
+    label: "AI 사용량",
+    actionId: "open-ai-usage",
+    icon: "assets/icon.png",
+    priority: 60,
+  });
   void refreshTraySummary(ctx, false, generation);
   const refreshTimer = setInterval(() => void refreshTraySummary(ctx, false, generation), TRAY_REFRESH_MS);
   trayRefreshTimer = refreshTimer;
