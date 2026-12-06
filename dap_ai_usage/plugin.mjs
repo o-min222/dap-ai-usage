@@ -1,5 +1,6 @@
 const PALETTE_PAGE = "palette/index.html";
 const TRAY_REFRESH_MS = 5 * 60 * 1000;
+const TOOL_ACCOUNTS = ["codex", "claude"];
 const PROVIDER_NAMES = {
   openai: "ChatGPT / Codex",
   chatgpt: "ChatGPT",
@@ -15,6 +16,7 @@ let palette = null;
 let disposeMessages = null;
 let trayRegistration = null;
 let trayRefreshTimer = null;
+let lastOverview = null;
 let overviewRequest = null;
 let overviewRequestGeneration = 0;
 let activationGeneration = 0;
@@ -293,6 +295,38 @@ function percentLabel(value) {
   return value === null || value === undefined ? "—" : `${Number(value.toFixed(1))}%`;
 }
 
+function limitWindow(usage, kind) {
+  const item = usage.find((entry) => entry.kind === kind);
+  if (!item || item.usedPercent === null) return null;
+  return {
+    usedPercent: item.usedPercent,
+    leftPercent: Number((100 - item.usedPercent).toFixed(1)),
+    resetAt: item.resetAt,
+    ...(!item.resetAt && item.detail ? { reset: item.detail } : {}),
+  };
+}
+
+/** The partner-facing answer of the `usage_limits` tool: the same windows the tray shows. */
+export function usageLimits(overview, account = "") {
+  if (overview?.error || overview?.unsupported) {
+    return { error: text(overview.error) || text(overview.message, "사용량을 불러오지 못했습니다.") };
+  }
+  const accounts = TOOL_ACCOUNTS.filter((id) => !account || id === account).map((id) => {
+    const provider = overview?.providers?.find((item) => item.id.toLowerCase() === id);
+    const source = activeUsageSource(provider);
+    if (!provider || !source) return { account: id, connected: false };
+    return {
+      account: id,
+      connected: true,
+      usedByDap: source.dapActive === true || provider.dapActive === true,
+      stale: source.stale === true,
+      fiveHour: limitWindow(source.usage, "five-hour"),
+      weekly: limitWindow(source.usage, "weekly"),
+    };
+  });
+  return { updatedAt: overview?.updatedAt ?? null, accounts };
+}
+
 /** Build a bounded, declarative tray submenu from sanitized overview metadata. */
 export function buildTraySubmenu(overview) {
   if (overview?.error || overview?.unsupported) {
@@ -333,6 +367,7 @@ export function buildTraySubmenu(overview) {
 
 function updateTray(overview, generation) {
   if (generation !== activationGeneration) return;
+  lastOverview = overview;
   if (typeof trayRegistration?.update === "function") trayRegistration.update({ submenu: buildTraySubmenu(overview) });
 }
 
@@ -481,6 +516,18 @@ export function activate(ctx) {
     icon: "assets/icon.png",
     priority: 60,
   });
+  ctx.tools.register({
+    id: "usage_limits",
+    description: "Codex and Claude subscription limits: used and left percent of the 5-hour and weekly windows, with reset times. Read from the overview the AI Usage tray shows, refreshed every 5 minutes; see updatedAt.",
+    input: { account: { type: "string", description: "codex or claude; omit for both" } },
+    readOnly: true,
+    run: async ({ account } = {}) => {
+      const wanted = text(account).toLowerCase();
+      if (wanted && !TOOL_ACCOUNTS.includes(wanted)) throw new Error("account must be codex or claude");
+      const overview = generation === activationGeneration && lastOverview ? lastOverview : await requestOverview(ctx, false, generation);
+      return usageLimits(overview, wanted);
+    },
+  });
   void refreshTraySummary(ctx, false, generation);
   const refreshTimer = setInterval(() => void refreshTraySummary(ctx, false, generation), TRAY_REFRESH_MS);
   trayRefreshTimer = refreshTimer;
@@ -492,6 +539,7 @@ export function activate(ctx) {
     activationGeneration += 1;
     trayRefreshTimer = null;
     trayRegistration = null;
+    lastOverview = null;
     if (overviewRequestGeneration === generation) {
       overviewRequest = null;
       overviewRequestGeneration = 0;

@@ -197,6 +197,7 @@ const dispose = plugin.activate({
   actions: { registerAction(item) { registrations[item.id] = item.callback; } },
   trayMenu: { addItem(item) { registrations.tray = item; return { update(patch) { trayUpdates.push(patch); } }; } },
   radialMenu: { addItem(item) { registrations.radial = item; } },
+  tools: { register(tool) { registrations.tool = tool; } },
   host: {
     windows: { openPalette() { return fakePalette; } },
     aiAccounts: {
@@ -220,6 +221,23 @@ assert.equal(registrations.radial.actionId, "open-ai-usage");
 assert.equal(registrations.radial.icon, "assets/icon.png");
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.ok(trayUpdates.some((patch) => patch.submenu.some((item) => item.itemId === "claude-five-hour" && item.actionId === "open-ai-usage")));
+assert.equal(registrations.tool.id, "usage_limits");
+assert.equal(registrations.tool.readOnly, true);
+assert.equal(registrations.tool.input.account.type, "string");
+const limits = await registrations.tool.run({});
+assert.match(limits.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+assert.deepEqual(limits.accounts, [
+  { account: "codex", connected: false },
+  { account: "claude", connected: true, usedByDap: false, stale: false,
+    fiveHour: { usedPercent: 7, leftPercent: 93, resetAt: null }, weekly: { usedPercent: 12, leftPercent: 88, resetAt: null } },
+]);
+assert.deepEqual((await registrations.tool.run({ account: "Claude" })).accounts.map((item) => item.account), ["claude"]);
+await assert.rejects(registrations.tool.run({ account: "gemini" }), /codex or claude/);
+assert.equal(overviewCalls, 1, "the tool must answer from the overview the tray already fetched");
+assert.deepEqual(plugin.usageLimits({ error: "조회 실패" }), { error: "조회 실패" });
+assert.deepEqual(plugin.usageLimits(plugin.normalizeOverview({ providers: [{ provider: "claude", activeAccountId: "a", accounts: [{ id: "a", usageLines: [
+  "Current session: 9 percent used · resets Jul 19, 6:10pm (Etc/GMT-9)",
+] }] }] }), "claude").accounts[0].fiveHour, { usedPercent: 9, leftPercent: 91, resetAt: null, reset: "초기화 Jul 19, 6:10pm (Etc/GMT-9)" });
 registrations["open-ai-usage"]();
 await messageHandler({ type: "ready" });
 await new Promise((resolve) => setTimeout(resolve, 0));
@@ -253,6 +271,7 @@ const oldDispose = plugin.activate({
   actions: { registerAction() {} },
   trayMenu: { addItem() { return { update(patch) { oldUpdates.push(patch); } }; } },
   radialMenu: { addItem() {} },
+  tools: { register() {} },
   host: { aiAccounts: { getOverview() { return oldOverview; } } },
 });
 oldDispose();
@@ -262,6 +281,7 @@ const newDispose = plugin.activate({
   actions: { registerAction() {} },
   trayMenu: { addItem() { return { update(patch) { newUpdates.push(patch); } }; } },
   radialMenu: { addItem() {} },
+  tools: { register() {} },
   host: { aiAccounts: { getOverview() { return { providers: [{ provider: "codex", activeAccountId: "new", accounts: [
     { id: "new", usage: [{ kind: "five-hour", usedPercent: 20 }] },
   ] }] }; } } },
@@ -283,11 +303,12 @@ const legacyDispose = plugin.activate({
   actions: { registerAction() {} },
   trayMenu: { addItem(item) { legacyTray = item; } },
   radialMenu: { addItem() {} },
+  tools: { register() {} },
   host: { aiAccounts: { getOverview() { return { providers: [] }; } } },
 });
 assert.equal(legacyTray.actionId, "open-ai-usage");
 legacyDispose();
 
 const manifest = readFileSync(new URL("plugin.yaml", root), "utf8");
-for (const expected of ["id: io.github.o-min222.ai_usage", "version: 0.1.8", 'min_app_version: "1.3.6"', "manifest_version: 2", "entry: dap_ai_usage.plugin:activate", "- window.palette", "- ai.accounts"]) assert.ok(manifest.includes(expected));
+for (const expected of ["id: io.github.o-min222.ai_usage", "version: 0.1.9", 'min_app_version: "1.8.0"', "tools:\n  - usage_limits", "manifest_version: 2", "entry: dap_ai_usage.plugin:activate", "- window.palette", "- ai.accounts"]) assert.ok(manifest.includes(expected));
 console.log("ok manifest, plugin module, palette script, normalization, activation bridge");
