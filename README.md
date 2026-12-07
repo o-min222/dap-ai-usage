@@ -7,7 +7,7 @@
 ![AI Usage dashboard](output/playwright/ai-usage-dashboard.png)
 
 > [!IMPORTANT]
-> DAP v1.3.6 이상에서 상단바 동적 사용량 메뉴와 Codex·Claude Code 구독 한도를 지원합니다. Host 계약은 [docs/HOST_INTEGRATION.md](docs/HOST_INTEGRATION.md)를 참고하세요.
+> DAP v1.8.0 이상에서 상단바 사용량 메뉴, Codex·Claude 구독 한도, 파트너 도구 `usage_limits`를 지원합니다. Host 계약은 [docs/HOST_INTEGRATION.md](docs/HOST_INTEGRATION.md)를 참고하세요.
 
 ## Features
 
@@ -20,6 +20,7 @@
 - `＋ 다른 계정 연결`을 통한 Host 로그인 흐름 연결
 - 응답 순서가 바뀌어도 오래된 사용량을 무시하는 request ID 보호
 - 미지원·인증 만료·조회 오류·오래된 정보 상태 표시
+- 파트너 도구 `usage_limits`. 로그인된 Codex·Claude의 플랜, 5시간·주간 사용 %, 초기화 시각을 읽기 전용 JSON으로 반환
 
 ## Privacy
 
@@ -46,7 +47,7 @@ ctx.host.aiAccounts.openAccounts()
 
 ## Install
 
-DAP v1.3.6 이상에서 저장소 전체를 아래 폴더로 복사합니다.
+DAP v1.8.0 이상에서 저장소 전체를 아래 폴더로 복사합니다.
 
 ```text
 ~/Library/Application Support/dap/plugins/io.github.o-min222.ai_usage/
@@ -70,7 +71,7 @@ node --check dap_ai_usage/plugin.mjs
 1. `plugin.yaml`과 `package.json` 버전을 함께 갱신합니다.
 2. `npm run check`를 실행합니다.
 3. public GitHub repository에 변경을 push합니다.
-4. 동일 버전 tag를 생성합니다. 예: `git tag v0.1.8 && git push --tags`.
+4. 동일 버전 tag를 생성합니다. 예: `git tag v0.1.9 && git push --tags`.
 5. `Project-Undonghae/dap-plugins`의 `plugin_catalog.json`에 다음 형태로 PR을 만듭니다.
 
 ```json
@@ -80,11 +81,11 @@ node --check dap_ai_usage/plugin.mjs
   "description": "로그인된 AI 서비스 계정의 구독 사용량과 초기화 시각을 확인",
   "category": "utility",
   "repo": "o-min222/dap-ai-usage",
-  "ref": "v0.1.8"
+  "ref": "v0.1.9"
 }
 ```
 
-Catalog `id`는 `plugin.yaml`과 정확히 같아야 합니다. 이 릴리스의 최소 지원 앱 버전은 `plugin.yaml`의 `min_app_version: "1.3.6"`입니다.
+Catalog `id`는 `plugin.yaml`과 정확히 같아야 합니다. 이 릴리스의 최소 지원 앱 버전은 `plugin.yaml`의 `min_app_version: "1.8.0"`입니다.
 
 ## License
 
