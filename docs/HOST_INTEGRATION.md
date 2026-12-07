@@ -16,7 +16,7 @@ DAP v1.3.4에 출시된 연결 지점은 다음과 같습니다.
   - 현재 구조처럼 이미 로그인된 공식 CLI session을 사용합니다.
   - plugin을 위해 token, cookie 또는 credential 파일을 읽어 반환하지 않습니다.
 
-기본 Host 연결은 `Project-Undonghae/mydeskpet` PR #43과 DAP v1.3.4에서 공개되었습니다. Claude Code의 5시간·주간 구독 한도 조회는 PR #44와 DAP v1.3.5에서 추가되었고, 동적 tray submenu는 DAP v1.3.6에서 추가되므로 이 플러그인의 최소 지원 버전은 v1.3.6입니다.
+기본 Host 연결은 `Project-Undonghae/mydeskpet` PR #43과 DAP v1.3.4에서 공개되었습니다. Claude Code의 5시간·주간 구독 한도 조회는 PR #44와 DAP v1.3.5에서 추가되었고, 동적 tray submenu는 DAP v1.3.6에서 추가되었습니다. 파트너 도구 필드 `tools`는 PR #1878과 DAP v1.8.0에서 추가되므로 이 플러그인의 최소 지원 버전은 v1.8.0입니다.
 
 ## Dynamic tray summary
 
@@ -148,6 +148,10 @@ DAP 환경설정의 계정 섹션을 엽니다. 실제 DAP 사용 계정 변경�
 - Codex 공식 app-server와 Claude Code의 로그인된 CLI session을 사용해 구독 사용량을 조회합니다.
 - `docs/PLUGIN_API.md`에 canonical API와 보안 경계가 공개되어 있습니다.
 - v1.3.6 Windows/macOS 설치본에서 상단바/트레이 사용량 요약을 제공합니다.
-- 플러그인은 `min_app_version: "1.3.6"`를 선언합니다.
+- 플러그인은 `min_app_version: "1.8.0"`를 선언합니다.
 
-v1.3.6 미만 앱은 동적 submenu 계약이 없으므로 업데이트가 필요합니다.
+v1.8.0 미만 앱은 `tools` 매니페스트 필드를 거절하므로 업데이트가 필요합니다.
+
+## 파트너 도구 `usage_limits`
+
+`activate`가 읽기 전용 도구 `usage_limits`를 등록하고, 비활성화 함수가 그 등록을 `dispose`합니다. `run`은 팔레트 카드와 같은 계정 개요를 읽습니다. 결과는 로그인된 Codex·Claude 계정의 플랜, 5시간·주간 `usedPercent`, `resetAt`만 담은 JSON입니다. 이메일, 토큰, 원문 사용량 행은 넣지 않습니다. 조회가 실패하거나 4초 안에 끝나지 않으면 계정 목록은 비우고 짧은 오류 문장을 돌려줍니다.

@@ -40,6 +40,21 @@ function isoDate(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+const SECRET_TEXT = /sk-|bearer\s|api[_-]?key|access[_-]?token|refresh[_-]?token|eyJ[A-Za-z0-9_-]{10,}/i;
+
+function publicText(value, max) {
+  const cleaned = text(value).replace(/[\u0000-\u001F\u007F]/g, "").slice(0, max);
+  return cleaned && !SECRET_TEXT.test(cleaned) ? cleaned : "";
+}
+
+function planName(raw) {
+  return publicText(text(raw?.subscription) || text(raw?.plan) || text(raw?.tier), 80) || null;
+}
+
+function safeMessage(value, fallback = "사용량을 불러오지 못했습니다.") {
+  return publicText(value, 200) || fallback;
+}
+
 function providerId(raw, index) {
   return text(raw?.providerId) || text(raw?.provider) || text(raw?.id) || `provider-${index + 1}`;
 }
@@ -144,6 +159,7 @@ export function normalizeProvider(raw, index = 0) {
       active: activeAccountId ? itemId === activeAccountId || itemAccountId === activeAccountId : item?.active === true || item?.isActive === true || item?.serviceActive === true,
       dapActive: dapActiveAccountId ? itemId === dapActiveAccountId || itemAccountId === dapActiveAccountId : item?.dapActive === true || item?.usedByDap === true || item?.dapHeadless === true || item?.headlessActive === true || item?.isDapAccount === true,
       accountType: normalizedAccountType(item),
+      plan: planName(item),
       connected: item?.connected !== false && item?.loggedIn !== false && status !== "disconnected" && !expired,
       status: itemError ? "error" : expired ? "auth-expired" : status || "connected",
       statusMessage: itemError || text(item?.statusMessage) || (expired ? "인증 만료 — 다시 로그인 필요" : "연결됨"),
@@ -165,6 +181,7 @@ export function normalizeProvider(raw, index = 0) {
     accountId, email, active: accounts.length === 0 && (source.active === true || source.isActive === true || source.serviceActive === true || account.active === true),
     dapActive: accounts.length === 0 && (source.dapActive === true || source.usedByDap === true || source.dapHeadless === true || source.headlessActive === true || source.isDapAccount === true),
     accountType: normalizedAccountType(source),
+    plan: planName(source),
     canSwitch: false, accounts, usage: usageWindows(source), updatedAt,
     stale: Boolean(source.stale === true || (updatedAt && Date.now() - new Date(updatedAt).getTime() > 30 * 60 * 1000)),
   };
@@ -420,6 +437,64 @@ async function openAccountSettings(ctx, generation) {
   post({ type: "settings-result", ok: false, message: "이 DAP 버전은 계정 설정 열기를 지원하지 않습니다." }, generation);
 }
 
+function limitWindow(usage, kind) {
+  const item = (usage || []).find((entry) => entry.kind === kind);
+  if (!item) return null;
+  return { usedPercent: item.usedPercent ?? null, resetAt: item.resetAt ?? null };
+}
+
+function usageLimitsReport(overview) {
+  if (!overview || overview.error || overview.unsupported) {
+    return { accounts: [], error: safeMessage(overview?.error || overview?.message) };
+  }
+  const accounts = [];
+  for (const providerKey of ["codex", "claude"]) {
+    const provider = (overview.providers || []).find((item) => String(item?.id || "").toLowerCase() === providerKey);
+    if (!provider) continue;
+    const rows = provider.accounts?.length
+      ? provider.accounts.filter((item) => item.connected !== false && item.status !== "disconnected" && item.status !== "auth-expired")
+      : (provider.connected ? [provider] : []);
+    for (const row of rows) {
+      accounts.push({
+        provider: providerKey,
+        accountId: row.accountId || row.id || null,
+        plan: row.plan || null,
+        active: row.active === true,
+        fiveHour: limitWindow(row.usage, "five-hour"),
+        weekly: limitWindow(row.usage, "weekly"),
+      });
+    }
+  }
+  return { accounts };
+}
+
+const USAGE_LIMITS_BUDGET_MS = 4000;
+
+function usageLimitsBudget(ms, message) {
+  let timer;
+  const promise = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({
+      providers: [],
+      updatedAt: new Date().toISOString(),
+      unsupported: false,
+      error: message,
+    }), ms);
+  });
+  return { promise, cancel() { clearTimeout(timer); } };
+}
+
+async function runUsageLimits(ctx) {
+  const limit = usageLimitsBudget(USAGE_LIMITS_BUDGET_MS, "사용량 조회가 5초 안에 끝나지 않았습니다.");
+  try {
+    const overview = await Promise.race([loadOverview(ctx), limit.promise]);
+    return usageLimitsReport(overview);
+  } catch (error) {
+    return { accounts: [], error: safeMessage(error?.message) };
+  } finally {
+    limit.cancel();
+  }
+}
+
 function alive(handle) {
   return Boolean(handle) && !(typeof handle.isDestroyed === "function" && handle.isDestroyed());
 }
@@ -486,7 +561,24 @@ export function activate(ctx) {
   trayRefreshTimer = refreshTimer;
   if (typeof refreshTimer?.unref === "function") refreshTimer.unref();
 
+  let disposeTool = () => {};
+  if (typeof ctx.tools?.register === "function") {
+    const toolRegistration = ctx.tools.register({
+      id: "usage_limits",
+      description: "로그인된 Codex·Claude 계정의 5시간·주간 한도(사용 %, 초기화 시각, 플랜)를 돌려준다.",
+      input: {},
+      readOnly: true,
+      run: () => (generation === activationGeneration
+        ? runUsageLimits(ctx)
+        : { accounts: [], error: "플러그인 세션이 종료되었습니다." }),
+    });
+    disposeTool = () => {
+      if (typeof toolRegistration?.dispose === "function") toolRegistration.dispose();
+    };
+  }
+
   return () => {
+    disposeTool();
     clearInterval(refreshTimer);
     if (generation !== activationGeneration) return;
     activationGeneration += 1;

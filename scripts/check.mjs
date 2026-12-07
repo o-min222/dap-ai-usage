@@ -288,6 +288,93 @@ const legacyDispose = plugin.activate({
 assert.equal(legacyTray.actionId, "open-ai-usage");
 legacyDispose();
 
+function toolHost(aiAccounts) {
+  const registered = [];
+  const ctx = {
+    actions: { registerAction() {} },
+    trayMenu: { addItem() { return { update() {} }; } },
+    radialMenu: { addItem() {} },
+    tools: {
+      register(tool) {
+        registered.push(tool);
+        return { dispose() { tool.disposed = true; } };
+      },
+    },
+    host: { aiAccounts },
+  };
+  return { ctx, registered };
+}
+
+const limitOverview = {
+  providers: [
+    { provider: "gemini", accounts: [{ id: "gem", subscription: "Ultra", usage: [{ kind: "five-hour", usedPercent: 1 }] }] },
+    { provider: "codex", subscription: "Ignored", usage: [
+      { kind: "five-hour", usedPercent: 99, resetAt: "2026-07-18T01:00:00Z" },
+      { kind: "weekly", usedPercent: 99, resetAt: "2026-07-20T01:00:00Z" },
+    ], accounts: [
+      { id: "codex-work", email: "secret-user@example.com", accessToken: "sk-live-secret-token-abcdefghij", subscription: "Plus", active: true, usage: [
+        { kind: "five-hour", usedPercent: 25, resetAt: "2026-07-18T12:00:00Z" },
+        { label: "주간", usedPercent: 61, resetAt: "2026-07-21T10:00:00Z", detail: "usage line must stay out of the tool" },
+      ], usageLines: ["Current session: 25 percent used · resets later"] },
+      { id: "codex-old", subscription: "Pro", status: "expired", usage: [{ kind: "five-hour", usedPercent: 80 }] },
+      { id: "codex-extra", subscription: "Business", usage: [{ kind: "weekly", usedPercent: 10, resetAt: "2026-07-22T10:00:00Z" }] },
+    ] },
+    { provider: "claude", accounts: [
+      { id: "claude-main", plan: "Pro", active: true, usage: [
+        { kind: "five-hour", usedPercent: 9 },
+        { kind: "weekly", usedPercent: 22, resetAt: "2026-07-21T10:00:00Z" },
+      ] },
+    ] },
+  ],
+};
+const limitsHost = toolHost({ getOverview: () => limitOverview });
+const limitsDispose = plugin.activate(limitsHost.ctx);
+assert.equal(limitsHost.registered.length, 1, "declared usage_limits id must register");
+assert.equal(limitsHost.registered[0].id, "usage_limits");
+assert.equal(limitsHost.registered[0].readOnly, true);
+assert.deepEqual(limitsHost.registered[0].input, {});
+const limits = await limitsHost.registered[0].run({});
+assert.deepEqual(limits, {
+  accounts: [
+    { provider: "codex", accountId: "codex-work", plan: "Plus", active: true, fiveHour: { usedPercent: 25, resetAt: "2026-07-18T12:00:00.000Z" }, weekly: { usedPercent: 61, resetAt: "2026-07-21T10:00:00.000Z" } },
+    { provider: "codex", accountId: "codex-extra", plan: "Business", active: false, fiveHour: null, weekly: { usedPercent: 10, resetAt: "2026-07-22T10:00:00.000Z" } },
+    { provider: "claude", accountId: "claude-main", plan: "Pro", active: true, fiveHour: { usedPercent: 9, resetAt: null }, weekly: { usedPercent: 22, resetAt: "2026-07-21T10:00:00.000Z" } },
+  ],
+});
+const limitsJson = JSON.stringify(limits);
+assert.ok(!limitsJson.includes("sk-live"), "tool output must not include tokens");
+assert.ok(!limitsJson.includes("secret-user@example.com"), "tool output must not include account email");
+assert.ok(!limitsJson.includes("usage line must stay out"), "tool output must not include usage detail or raw lines");
+assert.ok(!limitsJson.includes("gemini") && !limitsJson.includes("Ultra"), "tool output is Codex and Claude only");
+limitsDispose();
+assert.equal(limitsHost.registered[0].disposed, true, "deactivate must dispose the tool registration");
+
+const emptyHost = toolHost({ getOverview: () => ({ providers: [] }) });
+const emptyDispose = plugin.activate(emptyHost.ctx);
+const emptyLimits = await emptyHost.registered[0].run({});
+assert.deepEqual(emptyLimits, { accounts: [] });
+emptyDispose();
+
+const errorStarted = Date.now();
+const errorHost = toolHost({ getOverview: () => { throw new Error("rate limited sk-live-secret-token-abcdefghij"); } });
+const errorDispose = plugin.activate(errorHost.ctx);
+const errorLimits = await errorHost.registered[0].run({});
+assert.deepEqual(errorLimits.accounts, []);
+assert.match(errorLimits.error, /사용량을 불러오지 못했습니다/);
+assert.ok(!JSON.stringify(errorLimits).includes("sk-live"), "tool errors must not echo tokens");
+assert.ok(Date.now() - errorStarted < 5000, "tool errors must return within 5 seconds");
+errorDispose();
+
+const hangStarted = Date.now();
+const hangHost = toolHost({ getOverview: () => new Promise(() => {}) });
+const hangDispose = plugin.activate(hangHost.ctx);
+const hangLimits = await hangHost.registered[0].run({});
+const hangElapsed = Date.now() - hangStarted;
+assert.deepEqual(hangLimits.accounts, []);
+assert.match(hangLimits.error, /5초/);
+assert.ok(hangElapsed < 5000, `hung usage query must return within 5 seconds, took ${hangElapsed}ms`);
+hangDispose();
+
 const manifest = readFileSync(new URL("plugin.yaml", root), "utf8");
-for (const expected of ["id: io.github.o-min222.ai_usage", "version: 0.1.8", 'min_app_version: "1.3.6"', "manifest_version: 2", "entry: dap_ai_usage.plugin:activate", "- window.palette", "- ai.accounts"]) assert.ok(manifest.includes(expected));
+for (const expected of ["id: io.github.o-min222.ai_usage", "version: 0.1.9", 'min_app_version: "1.8.0"', "manifest_version: 2", "entry: dap_ai_usage.plugin:activate", "- window.palette", "- ai.accounts", "tools:", "- usage_limits"]) assert.ok(manifest.includes(expected), expected);
 console.log("ok manifest, plugin module, palette script, normalization, activation bridge");
