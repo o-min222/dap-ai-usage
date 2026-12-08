@@ -56,9 +56,11 @@ function planName(raw) {
 
 const EMAIL_TEXT = /[^\s@<>()"'`]+@[^\s@<>()"'`]+\.[A-Za-z]{2,}/g;
 
-// An error goes to the partner's model as the tool's error field: an address in it is hidden.
+// An error goes to the partner's model as the tool's error field: an address in it is hidden. The text is cut to 1,000
+// characters first, since the address pattern scans a long run with no spaces in quadratic time, inside DAP's Main
+// process; an address that straddles the 200-character cut is hidden before that cut.
 function safeMessage(value, fallback = "사용량을 불러오지 못했습니다.") {
-  return publicText(text(value).replace(EMAIL_TEXT, "[이메일]"), 200) || fallback;
+  return publicText(text(value).slice(0, 1000).replace(EMAIL_TEXT, "[이메일]"), 200) || fallback;
 }
 
 function providerId(raw, index) {
