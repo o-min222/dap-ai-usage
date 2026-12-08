@@ -380,6 +380,31 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 assert.deepEqual(await failingHost.registered[0].run({}), { ...limits, stale: true });
 failingDispose();
 
+// A switched-off activation's read that lands after a new activation began does not replace the new one's last overview.
+let releaseLateOld;
+let lateOldCalls = 0;
+const lateOldHost = toolHost({ getOverview: () => (++lateOldCalls === 1 ? new Promise((resolve) => { releaseLateOld = resolve; }) : new Promise(() => {})) });
+const lateOldDispose = plugin.activate(lateOldHost.ctx);
+await new Promise((resolve) => setTimeout(resolve, 0));
+lateOldDispose();
+let lateNewCalls = 0;
+const lateNewHost = toolHost({ getOverview: () => (++lateNewCalls === 1 ? limitOverview : new Promise(() => {})) });
+const lateNewDispose = plugin.activate(lateNewHost.ctx);
+await new Promise((resolve) => setTimeout(resolve, 0));
+releaseLateOld({ ...limitOverview, updatedAt: "2026-07-17T00:00:00Z" });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.deepEqual(await lateNewHost.registered[0].run({}), { ...limits, stale: true }, "the new activation answers its own last overview");
+lateNewDispose();
+
+// An error the host throws goes to the model as the error field, so an address in it is hidden.
+const addressHost = toolHost({ getOverview: () => { throw new Error("login failed for fake.kim@example.test"); } });
+const addressDispose = plugin.activate(addressHost.ctx);
+const addressLimits = await addressHost.registered[0].run({});
+assert.deepEqual(addressLimits.accounts, []);
+assert.ok(!JSON.stringify(addressLimits).includes("@example.test") && !JSON.stringify(addressLimits).includes("fake.kim"), "an error must not carry an email address");
+assert.match(addressLimits.error, /login failed for/);
+addressDispose();
+
 const errorStarted = Date.now();
 const errorHost = toolHost({ getOverview: () => { throw new Error("rate limited sk-live-secret-token-abcdefghij"); } });
 const errorDispose = plugin.activate(errorHost.ctx);
