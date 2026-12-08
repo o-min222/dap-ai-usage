@@ -154,4 +154,13 @@ v1.8.0 미만 앱은 `tools` 매니페스트 필드를 거절하므로 업데이
 
 ## 파트너 도구 `usage_limits`
 
-`activate`가 읽기 전용 도구 `usage_limits`를 등록하고, 비활성화 함수가 그 등록을 `dispose`합니다. `run`은 팔레트 카드와 같은 계정 개요를 읽습니다. 결과는 로그인된 Codex·Claude 계정의 플랜, 5시간·주간 `usedPercent`, `resetAt`만 담은 JSON입니다. 이메일, 토큰, 원문 사용량 행은 넣지 않습니다. 조회가 실패하거나 4초 안에 끝나지 않으면 계정 목록은 비우고 짧은 오류 문장을 돌려줍니다.
+`activate`가 읽기 전용 도구 `usage_limits`를 등록하고, 비활성화 함수가 그 등록을 `dispose`합니다. `run`은 팔레트 카드와 같은 계정 개요를 읽습니다.
+
+```json
+{ "updatedAt": "…", "stale": true, "accounts": [{ "provider": "codex", "plan": "Plus", "active": true, "dapActive": false,
+  "fiveHour": { "usedPercent": 25, "resetAt": "…" }, "weekly": { "usedPercent": 61, "resetAt": "…" } }] }
+```
+
+- 계정 id는 넣지 않습니다. Host의 계정 id는 `<provider>:<email>`이라 이메일이 모델로 가기 때문입니다. 이메일, 토큰, 원문 사용량 행도 넣지 않습니다.
+- 각 CLI의 기본 로그인만 봅니다. DAP 설정에서 더한 저장 로그인은 이 API에 없습니다.
+- 새로 읽기는 두 CLI를 돌려 느릴 수 있습니다. 4초 안에 끝나지 않거나 실패하면, 이 활성화가 마지막으로 읽은 개요(상단바가 5분마다 읽음)를 `updatedAt`과 `stale: true`로 돌려줍니다. 읽은 개요가 없으면 계정 목록은 비우고 짧은 오류 문장을 돌려줍니다.

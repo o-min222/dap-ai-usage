@@ -306,13 +306,15 @@ function toolHost(aiAccounts) {
 }
 
 const limitOverview = {
+  updatedAt: "2026-07-18T00:00:00Z",
   providers: [
     { provider: "gemini", accounts: [{ id: "gem", subscription: "Ultra", usage: [{ kind: "five-hour", usedPercent: 1 }] }] },
     { provider: "codex", subscription: "Ignored", usage: [
       { kind: "five-hour", usedPercent: 99, resetAt: "2026-07-18T01:00:00Z" },
       { kind: "weekly", usedPercent: 99, resetAt: "2026-07-20T01:00:00Z" },
     ], accounts: [
-      { id: "codex-work", email: "secret-user@example.com", accessToken: "sk-live-secret-token-abcdefghij", subscription: "Plus", active: true, usage: [
+      // DAP's host names an account "<provider>:<email>" (ai-accounts.ts), so the id carries the email.
+      { id: "codex:secret-user@example.com", email: "secret-user@example.com", accessToken: "sk-live-secret-token-abcdefghij", subscription: "Plus", active: true, usage: [
         { kind: "five-hour", usedPercent: 25, resetAt: "2026-07-18T12:00:00Z" },
         { label: "주간", usedPercent: 61, resetAt: "2026-07-21T10:00:00Z", detail: "usage line must stay out of the tool" },
       ], usageLines: ["Current session: 25 percent used · resets later"] },
@@ -333,12 +335,14 @@ assert.equal(limitsHost.registered.length, 1, "declared usage_limits id must reg
 assert.equal(limitsHost.registered[0].id, "usage_limits");
 assert.equal(limitsHost.registered[0].readOnly, true);
 assert.deepEqual(limitsHost.registered[0].input, {});
+assert.match(limitsHost.registered[0].description, /CLI 기본 로그인만/, "the tool says it sees each CLI's default login only");
 const limits = await limitsHost.registered[0].run({});
 assert.deepEqual(limits, {
+  updatedAt: "2026-07-18T00:00:00.000Z",
   accounts: [
-    { provider: "codex", accountId: "codex-work", plan: "Plus", active: true, fiveHour: { usedPercent: 25, resetAt: "2026-07-18T12:00:00.000Z" }, weekly: { usedPercent: 61, resetAt: "2026-07-21T10:00:00.000Z" } },
-    { provider: "codex", accountId: "codex-extra", plan: "Business", active: false, fiveHour: null, weekly: { usedPercent: 10, resetAt: "2026-07-22T10:00:00.000Z" } },
-    { provider: "claude", accountId: "claude-main", plan: "Pro", active: true, fiveHour: { usedPercent: 9, resetAt: null }, weekly: { usedPercent: 22, resetAt: "2026-07-21T10:00:00.000Z" } },
+    { provider: "codex", plan: "Plus", active: true, dapActive: false, fiveHour: { usedPercent: 25, resetAt: "2026-07-18T12:00:00.000Z" }, weekly: { usedPercent: 61, resetAt: "2026-07-21T10:00:00.000Z" } },
+    { provider: "codex", plan: "Business", active: false, dapActive: false, fiveHour: null, weekly: { usedPercent: 10, resetAt: "2026-07-22T10:00:00.000Z" } },
+    { provider: "claude", plan: "Pro", active: true, dapActive: false, fiveHour: { usedPercent: 9, resetAt: null }, weekly: { usedPercent: 22, resetAt: "2026-07-21T10:00:00.000Z" } },
   ],
 });
 const limitsJson = JSON.stringify(limits);
@@ -352,8 +356,29 @@ assert.equal(limitsHost.registered[0].disposed, true, "deactivate must dispose t
 const emptyHost = toolHost({ getOverview: () => ({ providers: [] }) });
 const emptyDispose = plugin.activate(emptyHost.ctx);
 const emptyLimits = await emptyHost.registered[0].run({});
-assert.deepEqual(emptyLimits, { accounts: [] });
+assert.deepEqual(emptyLimits.accounts, []);
+assert.equal(typeof emptyLimits.updatedAt, "string");
+assert.equal(emptyLimits.stale, undefined);
 emptyDispose();
+
+// A live read that misses the budget answers the last overview the tray read, marked stale, within 5 seconds.
+let cachedCalls = 0;
+const cachedHost = toolHost({ getOverview: () => (++cachedCalls === 1 ? limitOverview : new Promise(() => {})) });
+const cachedDispose = plugin.activate(cachedHost.ctx);
+await new Promise((resolve) => setTimeout(resolve, 0));
+const cachedStarted = Date.now();
+const cachedLimits = await cachedHost.registered[0].run({});
+assert.ok(Date.now() - cachedStarted < 5000, "a cached answer still comes within 5 seconds");
+assert.deepEqual(cachedLimits, { ...limits, stale: true });
+cachedDispose();
+
+// So does a live read that fails; a new activation does not see the last one's overview.
+let failingCalls = 0;
+const failingHost = toolHost({ getOverview: () => { if (++failingCalls === 1) return limitOverview; throw new Error("rate limited"); } });
+const failingDispose = plugin.activate(failingHost.ctx);
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.deepEqual(await failingHost.registered[0].run({}), { ...limits, stale: true });
+failingDispose();
 
 const errorStarted = Date.now();
 const errorHost = toolHost({ getOverview: () => { throw new Error("rate limited sk-live-secret-token-abcdefghij"); } });

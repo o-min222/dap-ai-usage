@@ -18,6 +18,9 @@ let trayRefreshTimer = null;
 let overviewRequest = null;
 let overviewRequestGeneration = 0;
 let activationGeneration = 0;
+/** The last overview read without an error, and the activation that read it. */
+let lastOverview = null;
+let lastOverviewGeneration = 0;
 
 function text(value, fallback = "") {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
@@ -359,7 +362,13 @@ async function requestOverview(ctx, fresh = false, generation = activationGenera
   if (fresh && overviewRequest && overviewRequestGeneration === generation) await overviewRequest;
   if (generation !== activationGeneration) return unsupportedOverview("플러그인 세션이 종료되었습니다.");
   if (!overviewRequest || overviewRequestGeneration !== generation) {
-    const request = loadOverview(ctx);
+    const request = loadOverview(ctx).then((overview) => {
+      if (usable(overview) && generation === activationGeneration) {
+        lastOverview = overview;
+        lastOverviewGeneration = generation;
+      }
+      return overview;
+    });
     const tracked = request.finally(() => {
       if (overviewRequest === tracked) {
         overviewRequest = null;
@@ -443,8 +452,11 @@ function limitWindow(usage, kind) {
   return { usedPercent: item.usedPercent ?? null, resetAt: item.resetAt ?? null };
 }
 
+const usable = (overview) => Boolean(overview) && !overview.error && !overview.unsupported;
+
+// No account id: DAP's host names an account "<provider>:<email>", and the answer goes to a cloud model.
 function usageLimitsReport(overview) {
-  if (!overview || overview.error || overview.unsupported) {
+  if (!usable(overview)) {
     return { accounts: [], error: safeMessage(overview?.error || overview?.message) };
   }
   const accounts = [];
@@ -457,15 +469,15 @@ function usageLimitsReport(overview) {
     for (const row of rows) {
       accounts.push({
         provider: providerKey,
-        accountId: row.accountId || row.id || null,
         plan: row.plan || null,
         active: row.active === true,
+        dapActive: row.dapActive === true,
         fiveHour: limitWindow(row.usage, "five-hour"),
         weekly: limitWindow(row.usage, "weekly"),
       });
     }
   }
-  return { accounts };
+  return { updatedAt: overview.updatedAt, accounts };
 }
 
 const USAGE_LIMITS_BUDGET_MS = 4000;
@@ -483,11 +495,17 @@ function usageLimitsBudget(ms, message) {
   return { promise, cancel() { clearTimeout(timer); } };
 }
 
-async function runUsageLimits(ctx) {
+/**
+ * A fresh read runs both CLIs (DAP's host gives them 15 and 20 seconds), so a call can miss the 5-second tool budget. Then,
+ * or when the read fails, the answer is the last overview this activation read (the tray reads one every 5 minutes),
+ * marked stale with the time it was read.
+ */
+async function runUsageLimits(ctx, generation) {
   const limit = usageLimitsBudget(USAGE_LIMITS_BUDGET_MS, "사용량 조회가 5초 안에 끝나지 않았습니다.");
   try {
-    const overview = await Promise.race([loadOverview(ctx), limit.promise]);
-    return usageLimitsReport(overview);
+    const overview = await Promise.race([requestOverview(ctx, false, generation), limit.promise]);
+    if (usable(overview) || generation !== lastOverviewGeneration || !lastOverview) return usageLimitsReport(overview);
+    return { ...usageLimitsReport(lastOverview), stale: true };
   } catch (error) {
     return { accounts: [], error: safeMessage(error?.message) };
   } finally {
@@ -565,11 +583,11 @@ export function activate(ctx) {
   if (typeof ctx.tools?.register === "function") {
     const toolRegistration = ctx.tools.register({
       id: "usage_limits",
-      description: "로그인된 Codex·Claude 계정의 5시간·주간 한도(사용 %, 초기화 시각, 플랜)를 돌려준다.",
+      description: "로그인된 Codex·Claude의 5시간·주간 한도(사용 %, 초기화 시각, 플랜)를 돌려준다. 각 CLI 기본 로그인만 보며, DAP 설정에서 더한 저장 로그인은 빠진다. 새로 읽기가 늦거나 실패하면 마지막으로 읽은 값을 updatedAt과 stale: true로 준다.",
       input: {},
       readOnly: true,
       run: () => (generation === activationGeneration
-        ? runUsageLimits(ctx)
+        ? runUsageLimits(ctx, generation)
         : { accounts: [], error: "플러그인 세션이 종료되었습니다." }),
     });
     disposeTool = () => {
