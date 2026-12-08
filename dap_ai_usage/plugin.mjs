@@ -54,8 +54,11 @@ function planName(raw) {
   return publicText(text(raw?.subscription) || text(raw?.plan) || text(raw?.tier), 80) || null;
 }
 
+const EMAIL_TEXT = /[^\s@<>()"'`]+@[^\s@<>()"'`]+\.[A-Za-z]{2,}/g;
+
+// An error goes to the partner's model as the tool's error field: an address in it is hidden.
 function safeMessage(value, fallback = "사용량을 불러오지 못했습니다.") {
-  return publicText(value, 200) || fallback;
+  return publicText(text(value).replace(EMAIL_TEXT, "[이메일]"), 200) || fallback;
 }
 
 function providerId(raw, index) {
