@@ -405,6 +405,23 @@ assert.ok(!JSON.stringify(addressLimits).includes("@example.test") && !JSON.stri
 assert.match(addressLimits.error, /login failed for/);
 addressDispose();
 
+// An address that straddles the 200-character cut is hidden whole, not cut to a bare name first.
+const edgeHost = toolHost({ getOverview: () => { throw new Error(`${"a".repeat(190)} fake.kim@example.test tail`); } });
+const edgeDispose = plugin.activate(edgeHost.ctx);
+const edgeLimits = await edgeHost.registered[0].run({});
+assert.ok(!JSON.stringify(edgeLimits).includes("fake.kim"), "an address at the cut must not leave its name");
+edgeDispose();
+
+// A long error with no spaces is hidden in time: the plugin runs inside DAP's Main process.
+const longHost = toolHost({ getOverview: () => { throw new Error("a".repeat(100_000)); } });
+const longDispose = plugin.activate(longHost.ctx);
+const longStarted = performance.now();
+const longLimits = await longHost.registered[0].run({});
+const longElapsed = performance.now() - longStarted;
+assert.ok(longElapsed < 200, `a 100,000-character error must be handled fast, took ${Math.round(longElapsed)}ms`);
+assert.ok(longLimits.error.length <= 200);
+longDispose();
+
 const errorStarted = Date.now();
 const errorHost = toolHost({ getOverview: () => { throw new Error("rate limited sk-live-secret-token-abcdefghij"); } });
 const errorDispose = plugin.activate(errorHost.ctx);
